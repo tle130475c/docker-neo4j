@@ -1,0 +1,74 @@
+services:
+  neo4j-restore:
+    image: neo4j/neo4j-admin:5-enterprise
+    environment:
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+    volumes:
+      - ${NEO4J_DATA_DIR:?Set NEO4J_DATA_DIR to a host SSD path}:/data
+      - ./neo4j.dump:/backups/neo4j.dump
+    command: neo4j-admin database load neo4j --from-path=/backups --overwrite-destination=true
+    restart: "no"
+
+  neo4j:
+    image: neo4j:5.26-enterprise
+    container_name: neo4j-container
+    depends_on:
+      neo4j-restore:
+        condition: service_completed_successfully
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: neo4j/12345678
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+      NEO4J_PLUGINS: '["apoc"]'
+      # Memory settings
+      NEO4J_server_memory_heap_initial__size: ${NEO4J_HEAP_SIZE:-4g}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_SIZE:-4g}
+      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE_SIZE:-6g}
+      NEO4J_db_memory_transaction_total_max: ${NEO4J_TX_TOTAL_MAX:-6g}
+      NEO4J_db_memory_transaction_max: ${NEO4J_TX_MAX:-5g}
+      # JVM tuning
+      NEO4J_server_jvm_additional: >-
+        -XX:+ExitOnOutOfMemoryError
+        -XX:+UseG1GC
+        -XX:G1HeapRegionSize=${NEO4J_G1_REGION_SIZE:-16m}
+        -XX:MaxGCPauseMillis=200
+        -XX:InitiatingHeapOccupancyPercent=40
+        -XX:G1ReservePercent=15
+        -XX:+ParallelRefProcEnabled
+        -XX:+UseCompressedOops
+        -XX:+AlwaysPreTouch
+        -XX:MaxMetaspaceSize=256m
+        -XX:ActiveProcessorCount=${NEO4J_CPUS:-4}
+      # Bolt thread pool
+      NEO4J_server_bolt_thread__pool__min__size: "5"
+      NEO4J_server_bolt_thread__pool__max__size: "50"
+      NEO4J_server_bolt_thread__pool__keep__alive: "5m"
+      # Checkpoint I/O (set higher for NVMe, or -1 to disable limit)
+      NEO4J_db_checkpoint_iops_limit: ${NEO4J_CHECKPOINT_IOPS:-600}
+      # Allow unrestricted APOC procedures
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+    volumes:
+      - ${NEO4J_DATA_DIR}:/data
+      - ${NEO4J_LOGS_DIR:-./logs}:/logs
+      - $HOME/neo4j-import:/var/lib/neo4j/import
+    ulimits:
+      nofile:
+        soft: 60000
+        hard: 60000
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p 12345678 'RETURN 1' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: ${NEO4J_CONTAINER_RAM:-18g}
+          cpus: "${NEO4J_CPUS:-4}"
+        reservations:
+          memory: ${NEO4J_CONTAINER_RAM:-18g}
+    mem_swappiness: 0
